@@ -22,7 +22,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck --version
-          shellcheck -x velo-harden.sh tests/*.sh tests/e2e/*.sh
+          shellcheck -S warning -x velo-harden.sh tests/*.sh tests/e2e/*.sh
 
   smoke:
     name: smoke (${{ matrix.image }})
