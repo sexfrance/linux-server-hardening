@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: shellcheck and bash -n
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: bash -n
+        run: |
+          for f in velo-harden.sh tests/*.sh tests/e2e/*.sh; do
+            bash -n "$f"
+          done
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck -x velo-harden.sh tests/*.sh tests/e2e/*.sh
+
+  smoke:
+    name: smoke (${{ matrix.image }})
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Debian 11 is past the end of its LTS and its security mirror is being
+    # archived, so package downloads there can fail for reasons outside this
+    # repository. Its result is shown but does not fail the run.
+    continue-on-error: ${{ matrix.image == 'debian:11' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:11
+          - debian:12
+          - debian:13
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - ubuntu:26.04
+          - almalinux:9
+          - almalinux:10
+          - rockylinux/rockylinux:9
+          - rockylinux/rockylinux:10
+          - quay.io/centos/centos:stream9
+          - quay.io/centos/centos:stream10
+          - fedora:43
+          - fedora:44
+    steps:
+      - uses: actions/checkout@v4
+      - name: --dry-run, --yes, second run, --undo
+        run: docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" bash /src/tests/smoke.sh
+
+  e2e:
+    name: end-to-end (${{ matrix.image }})
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:12
+          - ubuntu:24.04
+          - rockylinux/rockylinux:9
+    steps:
+      - uses: actions/checkout@v4
+      - name: Full run, undo, declined, dropped and killed SSH changes
+        run: bash tests/e2e/run.sh "${{ matrix.image }}"

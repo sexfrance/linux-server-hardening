@@ -1,0 +1,121 @@
+#!/usr/bin/expect -f
+# Drives velo-harden over a real SSH session, the way a person would, inside
+# the e2e container. Usage: expect flow.exp full|decline|hangup|kill
+#
+#   full     answer every question, move SSH to port 2222, really log in from
+#            a second session with the key before saying yes
+#   decline  turn off passwords, then answer "no" at the login check
+#   hangup   drop the connection while velo-harden waits for the login check
+#   kill     kill velo-harden with SIGKILL at the login check (no chance to
+#            clean up), so only the safety-net timer can put things back
+
+set timeout 600
+set mode [lindex $argv 0]
+# "nofw" as a second argument skips the firewall step (see run.sh).
+set nofw [expr {[lindex $argv 1] eq "nofw"}]
+set key /root/.ssh/id_ed25519
+set sshopts {-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR}
+
+proc fail {msg} {
+  puts "\nE2E FAIL: $msg"
+  exit 1
+}
+
+# Wait for a question and answer it.
+proc ask {pattern answer} {
+  expect {
+    -exact $pattern { send -- $answer }
+    timeout { fail "timed out waiting for: $pattern" }
+    eof { fail "velo-harden ended before asking: $pattern" }
+  }
+}
+
+proc start {args} {
+  # spawn_id must be global, or the expect calls in other procs would read
+  # this script's own stdin instead of the SSH session.
+  global key sshopts spawn_id
+  eval spawn ssh -tt -i $key $sshopts -p 22 root@127.0.0.1 [list "bash /src/velo-harden.sh --no-color $args"]
+}
+
+switch -- $mode {
+  full {
+    if {$nofw} {
+      start --skip update,swap,time,sysctl,firewall
+    } else {
+      start --skip update,swap,time,sysctl
+    }
+    ask "Turn on automatic security updates?" "\r"
+    ask "Name for the new user" "alice\r"
+    ask "Paste a public key" "\r"
+    ask "Copy the SSH keys of root to alice" "\r"
+    ask "Set a password for alice now?" "n\r"
+    ask "Turn off password logins" "\r"
+    ask "New SSH port" "2222\r"
+    # 127.0.0.1 is a private address, so velo-harden warns about port forwarding.
+    ask "Move SSH to port 2222 anyway?" "y\r"
+    expect {
+      -exact "Did the new login work?" {}
+      timeout { fail "no login check" }
+      eof { fail "velo-harden ended before the login check" }
+    }
+    # The real second login: new port, as the new user, key only.
+    if {[catch {eval exec ssh -i $key $sshopts -o BatchMode=yes -o PasswordAuthentication=no -p 2222 alice@127.0.0.1 true} err]} {
+      send "n\r"
+      fail "the second login on port 2222 did not work: $err"
+    }
+    send "y\r"
+    if {!$nofw} {
+      expect {
+        -exact "Keep them reachable?" { send "\r"; exp_continue }
+        -exact "Turn on the firewall" { send "\r" }
+        timeout { fail "no firewall question" }
+        eof { fail "velo-harden ended before the firewall step" }
+      }
+    }
+    ask "Set up fail2ban?" "\r"
+    expect {
+      -exact "Needs a look" { fail "velo-harden reported a problem" }
+      -exact "velo-harden by VeloRDP" {}
+      timeout { fail "no summary" }
+    }
+    expect eof
+  }
+  decline {
+    start --only ssh
+    ask "Turn off password logins" "\r"
+    ask "New SSH port" "\r"
+    ask "Did the new login work?" "n\r"
+    expect {
+      -exact "previous settings are back" {}
+      timeout { fail "no message that the settings are back" }
+      eof { fail "velo-harden ended without saying the settings are back" }
+    }
+    expect eof
+  }
+  hangup {
+    start --only ssh
+    ask "Turn off password logins" "\r"
+    ask "New SSH port" "\r"
+    expect {
+      -exact "Did the new login work?" {}
+      timeout { fail "no login check" }
+    }
+    # Like a dropped connection: the SSH client goes away.
+    exec kill [exp_pid]
+    sleep 4
+  }
+  kill {
+    start --only ssh
+    ask "Turn off password logins" "\r"
+    ask "New SSH port" "\r"
+    expect {
+      -exact "Did the new login work?" {}
+      timeout { fail "no login check" }
+    }
+    # SIGKILL leaves no chance to clean up: only the safety net can help now.
+    exec pkill -9 -f {^bash /src/velo-harden.sh}
+    sleep 2
+  }
+  default { fail "unknown mode $mode" }
+}
+puts "\ne2e flow '$mode' finished"
