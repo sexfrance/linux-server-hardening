@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.png" alt="linux-server-hardening: Secure a fresh Linux VPS in one command" width="100%"></p>
+
 # linux-server-hardening
 
 [![CI](https://github.com/sexfrance/linux-server-hardening/actions/workflows/ci.yml/badge.svg)](https://github.com/sexfrance/linux-server-hardening/actions/workflows/ci.yml)
@@ -10,6 +12,8 @@ fresh Linux VPS in a few minutes, without locking you out.
 ```bash
 curl -sL https://velordp.cloud/harden.sh | bash
 ```
+
+<p align="center"><img src="assets/demo.png" alt="linux-server-hardening example" width="90%"></p>
 
 It walks you through the usual first-day security work on Ubuntu, Debian,
 Rocky Linux, AlmaLinux, CentOS Stream and Fedora: package updates, unattended
